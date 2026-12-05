@@ -5,15 +5,20 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 release=$1 output=$2 version=$3
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-bash "$root/tools/package-deb.sh" "$release" "$work" "$version~upgrade-test"
+older="$version~upgradetest"
+dpkg --compare-versions "$older" lt "$version"
+bash "$root/tools/package-deb.sh" "$release" "$work" "$older"
 bash "$root/tools/package-deb.sh" "$release" "$output" "$version"
 
 # Hosted Ubuntu runner only. Both builds are installed through APT, including
 # dependency resolution. The lower version rehearses an upgrade before a feed exists.
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 sudo apt-get update -qq
-sudo install -m 0644 "$work/"*.deb /tmp/workspace-provisioner-upgrade-test.deb
-sudo install -m 0644 "$output/workspace-provisioner_${version}_amd64.deb" /tmp/workspace-provisioner-candidate.deb
-sudo apt-get install -y --no-install-recommends /tmp/workspace-provisioner-upgrade-test.deb
+chmod 0755 "$work"
+previous="$work/workspace-provisioner_${older}_amd64.deb"
+candidate="$work/workspace-provisioner_${version}_amd64.deb"
+install -m 0644 "$output/workspace-provisioner_${version}_amd64.deb" "$candidate"
+sudo apt-get install -y --no-install-recommends "$previous"
 cd "$work"
 workspace help
 install -d -m 0700 "$work/incus"
@@ -37,7 +42,7 @@ workspace validate --config "$work/operator/operator.json"
 workspace state:migrate --config "$work/operator/operator.json"
 find "$work/operator" -type f -print0 | sort -z | xargs -0 sha256sum > "$work/private.sha256"
 
-sudo apt-get install -y --no-install-recommends /tmp/workspace-provisioner-candidate.deb
+sudo apt-get install -y --no-install-recommends "$candidate"
 test "$(dpkg-query -W -f='${Version}' workspace-provisioner)" = "$version"
 workspace validate --config "$work/operator/operator.json"
 sha256sum --check "$work/private.sha256"

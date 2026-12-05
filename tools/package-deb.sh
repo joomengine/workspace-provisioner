@@ -6,8 +6,8 @@ release=$(realpath "$1")
 output=$2 version=$3
 upstream=$(jq -er '.version' "$release/release.json")
 [[ $upstream =~ ^[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?$ ]]
-# The ~upgrade-test suffix is used only for the lower-version CI fixture.
-[[ $version == "${upstream/-dev./~dev.}-1" || $version == "${upstream/-dev./~dev.}-1~upgrade-test" ]]
+# The ~upgradetest suffix is used only for the lower-version CI fixture.
+[[ $version == "${upstream/-dev./~dev.}-1" || $version == "${upstream/-dev./~dev.}-1~upgradetest" ]]
 (cd "$release" && sha256sum --check --strict SHA256SUMS)
 export SOURCE_DATE_EPOCH
 SOURCE_DATE_EPOCH=$(jq -er '.source_date_epoch' "$release/release.json")
@@ -35,7 +35,7 @@ Architecture: amd64
 Section: admin
 Priority: optional
 Maintainer: JoomEngine contributors <joomengine@users.noreply.github.com>
-Depends: php8.3-cli, php8.3-common, incus-client
+Depends: php8.3-cli, php8.3-common, incus-client, skopeo
 Suggests: php8.3-pgsql
 Homepage: https://github.com/joomengine/workspace-provisioner
 Description: JoomEngine workspace provisioning CLI

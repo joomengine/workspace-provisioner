@@ -53,5 +53,5 @@ mv -- "$work/package" "$output/$name"
 digest=$(sha256sum "$output/$name")
 printf '%s  %s\n' "${digest%% *}" "$registry/$download"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-    printf -- '- [%s](%s) · SHA-256 `%s`\n' "$name" "$registry/$download" "${digest%% *}" >>"$GITHUB_STEP_SUMMARY"
+    printf -- '- [%s](%s) · SHA-256 %s\n' "$name" "$registry/$download" "${digest%% *}" >>"$GITHUB_STEP_SUMMARY"
 fi
