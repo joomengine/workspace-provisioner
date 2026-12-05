@@ -38,4 +38,6 @@ Production image selectors, private initialization recipes and workspace Compose
 
 ## Installable releases
 
+[Install and upgrade with APT on Ubuntu 24.04 amd64](docs/install-vdm.md).
+
 After a reviewed change is merged to `main`, automated checks build versioned tar/zip packages containing the PHP runtime, Composer manifest/lock/autoload, guest and image tooling, schemas, examples and tests. Publication advances the stable latest release only after checks and asset verification succeed. `bash tools/download-release.sh latest NEW_DIRECTORY` resolves that release once and downloads matching checksummed assets without modifying your installation or private configuration. [Implementation coverage](docs/implementation.md) maps the runtime objectives to code and tests.

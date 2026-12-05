@@ -20,6 +20,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     permissions:
       contents: write
     steps:
@@ -35,6 +37,94 @@ jobs:
           coverage: none
       - run: bash tests/package.sh
       - name: Publish tested revision and advance latest
+        id: release
         run: bash tools/publish-release.sh
         env:
           GH_TOKEN: ${{ github.token }}
+
+  native-package:
+    name: Build and test the Ubuntu 24.04 DEB from the stable release
+    needs: publish
+    if: github.repository == 'joomengine/workspace-provisioner' && needs.publish.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ needs.publish.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download only the stable archive for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease |
+            jq -e '(.isDraft or .isPrerelease) | not'
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
+          gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/release" \
+            --pattern workspace-provisioner.tar.gz --pattern workspace-provisioner.zip \
+            --pattern release.json --pattern SHA256SUMS
+          jq -e --arg commit "$GITHUB_SHA" --arg tag "$RELEASE_TAG" \
+            '.commit == $commit and .tag == $tag and .prerelease == false' "$RUNNER_TEMP/release/release.json"
+      - name: Test native installation and upgrade
+        run: bash tests/deb.sh "$RUNNER_TEMP/release" "$RUNNER_TEMP/deb" "${RELEASE_TAG#v}-1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: workspace-provisioner-deb
+          path: ${{ runner.temp }}/deb/*.deb
+          if-no-files-found: error
+
+  vdm-packages:
+    name: Publish the tested Ubuntu DEB to VDM
+    needs: [publish, native-package]
+    if: vars.VDM_PACKAGES_URL != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: vdm-packages
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ needs.publish.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: workspace-provisioner-deb
+          path: ${{ runner.temp }}/deb
+      - name: Upload and compare the anonymous registry file
+        env:
+          VDM_PACKAGES_URL: ${{ vars.VDM_PACKAGES_URL }}
+          VDM_PACKAGES_USE: ${{ vars.VDM_PACKAGES_USE }}
+          VDM_PACKAGES_TOKE: ${{ secrets.VDM_PACKAGES_TOKE }}
+          DEB_FINGERPRINT: ${{ vars.VDM_PACKAGES_DEB_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}-1"
+          filename="workspace-provisioner_${version}_amd64.deb"
+          deb="$RUNNER_TEMP/deb/$filename"
+          test "$(dpkg-deb -f "$deb" Package)" = workspace-provisioner
+          test "$(dpkg-deb -f "$deb" Version)" = "$version"
+          test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          printf 'Release %s · Commit %s · [Workflow run](%s/%s/actions/runs/%s)\n\n' \
+            "$RELEASE_TAG" "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          bash tools/publish-vdm-package.sh "$deb" debian/pool/noble/main/upload \
+            "debian/pool/noble/main/$filename" debian/repository.key "$DEB_FINGERPRINT" "$RUNNER_TEMP/verified"
+      - name: Attest the public DEB
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: '${{ runner.temp }}/verified/*.deb'
+          create-storage-record: false
+      - name: Verify provenance of the public DEB
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "$RUNNER_TEMP/verified/"*.deb --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
