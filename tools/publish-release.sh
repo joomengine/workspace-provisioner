@@ -6,6 +6,12 @@ set -euo pipefail
 [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ ]] || exit 2
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || { echo 'Wrong checked-out revision.' >&2; exit 1; }
 [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]] || { echo 'Superseded main revision; no release published.'; exit 0; }
+record_release() {
+    if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+        printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+    fi
+}
+
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # Invoked only by the main-branch job after Quality, Docker integration and package tests.
@@ -18,6 +24,7 @@ if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommi
     if [[ $(jq -r .isDraft "$work/existing.json") != true ]]; then
         gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern release.json --dir "$work/existing"
         [[ $(jq -r .commit "$work/existing/release.json") == "$GITHUB_SHA" ]] || { echo 'Published tag belongs to different source.' >&2; exit 1; }
+        record_release
         echo 'This revision is already published; immutable assets were not changed.'
         exit 0
     fi
@@ -35,3 +42,4 @@ gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$work/downloaded"
 [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]] || { echo 'Main advanced during packaging; leaving the draft unpublished.'; exit 0; }
 # All artifacts exist and match before latest changes. No published release is overwritten.
 gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+record_release
